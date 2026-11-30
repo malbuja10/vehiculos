@@ -46,39 +46,114 @@ Si no hay registros, se usa el odómetro inicial.
 
 El esquema completo está en [`database/schema.sql`](database/schema.sql).
 
-## Instalación
+## Instalación en el servidor, paso a paso
 
-Los paquetes ya están instalados en el servidor por el sistema de Órdenes de Trabajo. Solo falta la base de datos:
+El código se trae directamente desde GitHub con `git`. El repositorio es público, así que el servidor
+no necesita usuario ni token de GitHub. Todos los comandos se ejecutan **en el servidor**, conectado
+por SSH con un usuario que tenga `sudo`.
+
+### 1. Conectarse al servidor
+
+Desde su computador:
+
+```bash
+ssh usuario@IP_DEL_SERVIDOR
+```
+
+### 2. Verificar el software
+
+Ya está instalado por el sistema de Órdenes de Trabajo. Para confirmar que también están `git` y el
+driver de PostgreSQL para PHP:
+
+```bash
+sudo apt install git php-pgsql
+```
+
+### 3. Traer el código desde GitHub
+
+El sistema queda en `/var/www/vehiculos`, junto a `/var/www/Orden_trabajo`:
+
+```bash
+cd /var/www
+```
+
+```bash
+sudo git clone https://github.com/malbuja10/vehiculos.git
+```
+
+```bash
+sudo chown -R $USER:www-data /var/www/vehiculos
+```
+
+El último comando deja los archivos a nombre de su usuario, para poder actualizarlos sin `sudo`,
+y del grupo de Apache (`www-data`), para que Apache pueda leerlos.
+
+### 4. Crear la base de datos
+
+Cambie `CAMBIAR` por una contraseña segura y anótela, porque se usa en el paso 5:
 
 ```bash
 sudo -u postgres psql -c "CREATE ROLE vehiculos LOGIN PASSWORD 'CAMBIAR'" -c "CREATE DATABASE gestion_vehiculos OWNER vehiculos"
 ```
 
-Copie el código, por ejemplo en `/var/www/vehiculos`, y cree `config/config.local.php` (no se sube a Git):
+### 5. Crear la configuración local
+
+Este archivo no está en GitHub porque contiene la contraseña:
+
+```bash
+nano /var/www/vehiculos/config/config.local.php
+```
+
+Escriba el contenido siguiente, guarde con `Ctrl+O` y `Enter`, y salga con `Ctrl+X`:
 
 ```php
 <?php
 return [
-    'db' => ['password' => 'CAMBIAR'],
+    'db' => ['password' => 'CAMBIAR'],          // la contraseña del paso 4
     'empresa' => 'Nombre de la empresa',
 ];
 ```
 
-Para crear las tablas, los trabajos mecánicos iniciales y el primer supervisor:
+Luego proteja el archivo, para que solo su usuario y Apache puedan leerlo:
+
+```bash
+chmod 640 /var/www/vehiculos/config/config.local.php
+```
+
+### 6. Crear las tablas y el primer supervisor
+
+```bash
+cd /var/www/vehiculos
+```
 
 ```bash
 php database/instalar.php supervisor@empresa.gob.ec "Nombre Supervisor" "contraseña-segura"
 ```
 
-Opcional, solo para pruebas (vehículos, conductores `conductor1..4@demo.local` / `demo12345`, órdenes,
-consumos y hojas de ruta de los últimos 7 meses):
+Opcional, solo para pruebas: carga vehículos, conductores (`conductor1..4@demo.local` / `demo12345`),
+órdenes, consumos y hojas de ruta de los últimos 7 meses. No lo use en la base real.
 
 ```bash
 php database/demo.php
 ```
 
-Apache: cree un VirtualHost para el subdominio. El `DocumentRoot` debe apuntar a la carpeta `public/`,
-así la configuración queda fuera del alcance del navegador.
+### 7. Subdominio en el DNS
+
+En el panel donde se administra el dominio `minkafab.com`, cree un registro **A** con el nombre
+`vehiculos` y la misma IP del servidor (la misma que tiene `ordenes`). Para comprobarlo, este comando
+debe mostrar esa IP (puede tardar unos minutos en propagarse):
+
+```bash
+ping -c 1 vehiculos.minkafab.com
+```
+
+### 8. Sitio de Apache
+
+```bash
+sudo nano /etc/apache2/sites-available/vehiculos.conf
+```
+
+Contenido:
 
 ```apache
 <VirtualHost *:80>
@@ -88,20 +163,70 @@ así la configuración queda fuera del alcance del navegador.
         AllowOverride All
         Require all granted
     </Directory>
+    ErrorLog ${APACHE_LOG_DIR}/vehiculos_error.log
+    CustomLog ${APACHE_LOG_DIR}/vehiculos_access.log combined
 </VirtualHost>
 ```
+
+El `DocumentRoot` apunta a `public/`, así la configuración (`config/`) y el código (`src/`) no se
+pueden abrir desde el navegador. Para activar el sitio:
 
 ```bash
 sudo a2ensite vehiculos.conf
 ```
 
 ```bash
+sudo apache2ctl configtest
+```
+
+```bash
 sudo systemctl reload apache2
 ```
 
-En producción use HTTPS, por ejemplo con `sudo certbot --apache -d vehiculos.minkafab.com`.
+El comando `configtest` debe responder `Syntax OK`.
 
-Para desarrollo: `php -S localhost:8080 -t public`.
+### 9. HTTPS
+
+Igual que en `ordenes.minkafab.com`:
+
+```bash
+sudo certbot --apache -d vehiculos.minkafab.com
+```
+
+Luego abra `https://vehiculos.minkafab.com` e ingrese con el supervisor del paso 6.
+
+### Actualizar el sistema
+
+Cada vez que haya cambios nuevos en GitHub:
+
+```bash
+cd /var/www/vehiculos
+```
+
+```bash
+git pull
+```
+
+```bash
+php database/instalar.php
+```
+
+`git pull` trae los cambios y no toca `config.local.php`. El instalador sin parámetros solo agrega las
+tablas o columnas nuevas, si las hay, y no borra datos. No hace falta reiniciar Apache.
+
+### Si algo falla
+
+- Página en blanco o error 500: revise el log con `sudo tail -n 30 /var/log/apache2/vehiculos_error.log`.
+- "could not find driver": falta `php-pgsql`. Instálelo (paso 2) y ejecute `sudo systemctl restart apache2`.
+- "password authentication failed": la contraseña de `config.local.php` no coincide con la del paso 4.
+- `git pull` dice que hay cambios locales: no edite archivos en el servidor, salvo `config.local.php`.
+  Para descartar los cambios locales ejecute `git checkout -- .` y luego repita `git pull`.
+
+### Desarrollo local
+
+```bash
+php -S localhost:8080 -t public
+```
 
 ## API para la app móvil
 
