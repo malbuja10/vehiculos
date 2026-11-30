@@ -211,8 +211,9 @@ git pull
 php database/instalar.php
 ```
 
-`git pull` trae los cambios y no toca `config.local.php`. El instalador sin parámetros solo agrega las
-tablas o columnas nuevas, si las hay, y no borra datos. No hace falta reiniciar Apache.
+`git pull` trae los cambios y no toca `config.local.php`. El instalador sin parámetros aplica los cambios
+de base de datos que traiga la actualización (`schema.sql` solo usa sentencias `IF NOT EXISTS`) y no borra
+datos. No hace falta reiniciar Apache.
 
 ### Si algo falla
 
